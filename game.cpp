@@ -266,3 +266,303 @@ static void initGame() {
     for (int i = 0; i < carCount; i++) spawnCar(i);
     ensurePassengerCount();
 }
+
+static void applyObstacleHit() {
+    int pen = (taxiColor == 1) ? 2 : 4; // Red=-2, Yellow=-4
+    score -= pen;
+    char buf[80];
+    std::snprintf(buf, sizeof(buf), "Hit obstacle! -%d pts", pen);
+    setStatus(buf, 8);
+}
+
+static void applyCarHit() {
+    int pen = (taxiColor == 1) ? 3 : 2; // Red=-3, Yellow=-2
+    score -= pen;
+    char buf[80];
+    std::snprintf(buf, sizeof(buf), "Hit another car! -%d pts", pen);
+    setStatus(buf, 8);
+}
+
+static void moveTaxi(int dr, int dc) {
+    if (dr < 0) taxiDir = 0;
+    else if (dr > 0) taxiDir = 1;
+    else if (dc < 0) taxiDir = 2;
+    else if (dc > 0) taxiDir = 3;
+
+    int nr = taxiR + dr;
+    int nc = taxiC + dc;
+    if (!isRoad(nr, nc)) return;
+
+    if (carAt(nr, nc) != -1) {
+        applyCarHit();
+        return;
+    }
+    if (hasObstacle(nr, nc)) {
+        applyObstacleHit();
+        return;
+    }
+    int pi = paxAt(nr, nc);
+    if (pi != -1) {
+        score -= 5;
+        pax[pi].active = false;
+        ensurePassengerCount();
+        setStatus("Hit a passenger! -5 pts", 10);
+        return;
+    }
+
+    if (carrying) {
+        for (int i = 0; i < carCount; i++) {
+            if (!cars[i].active) continue;
+            int manhattan = std::abs(cars[i].r - nr) + std::abs(cars[i].c - nc);
+            if (manhattan == 1 && (cars[i].r != prevTaxiR || cars[i].c != prevTaxiC)) {
+                score += 1;
+                overtakesCount++;
+                setStatus("Overtake bonus! +1 pt", 6);
+                break;
+            }
+        }
+    }
+
+    prevTaxiR = taxiR;
+    prevTaxiC = taxiC;
+    taxiR = nr;
+    taxiC = nc;
+}
+
+static void interactSpace() {
+    if (!carrying) {
+        for (int i = 0; i < MAX_PASS; i++) {
+            if (!pax[i].active) continue;
+            int dist = std::abs(pax[i].r - taxiR) + std::abs(pax[i].c - taxiC);
+            if (dist <= 1) {
+                carrying = true;
+                carriedDestR = pax[i].destR;
+                carriedDestC = pax[i].destC;
+                pax[i].active = false;
+                ensurePassengerCount();
+                setStatus("Passenger picked up! Drive to the GREEN cell and press SPACE.", 16);
+                return;
+            }
+        }
+        setStatus("Get next to a passenger (distance <= 1) to pick up.", 8);
+    } else {
+        if (taxiR == carriedDestR && taxiC == carriedDestC) {
+            carrying = false;
+            score += 10;
+            dropsCount++;
+            ensurePassengerCount();
+
+            if (dropsCount % 2 == 0 && carCount < MAX_CARS) {
+                spawnCar(carCount);
+                carCount++;
+                setStatus("Dropped! +10 pts (Traffic increased by 1 car)", 14);
+            } else {
+                setStatus("Passenger dropped! +10 pts", 10);
+            }
+        } else {
+            setStatus("Cannot drop here — reach the GREEN destination first.", 8);
+        }
+    }
+}
+
+static void stepTraffic() {
+    static const int drList[4] = {-1, 1, 0, 0};
+    static const int dcList[4] = {0, 0, -1, 1};
+    for (int i = 0; i < carCount; i++) {
+        if (!cars[i].active) continue;
+        int d = cars[i].dir;
+        int nr = cars[i].r + drList[d];
+        int nc = cars[i].c + dcList[d];
+        bool blocked = !isRoad(nr, nc) || hasObstacle(nr, nc) ||
+                       carAt(nr, nc) != -1 || paxAt(nr, nc) != -1 ||
+                       (nr == taxiR && nc == taxiC);
+        if (blocked) {
+            int order[4];
+            int start = std::rand() % 4;
+            for (int k = 0; k < 4; k++) order[k] = (start + k) % 4;
+            bool moved = false;
+            for (int k = 0; k < 4; k++) {
+                int nd = order[k];
+                int tr = cars[i].r + drList[nd];
+                int tc = cars[i].c + dcList[nd];
+                if (isRoad(tr, tc) && !hasObstacle(tr, tc) &&
+                    carAt(tr, tc) == -1 && paxAt(tr, tc) == -1 &&
+                    !(tr == taxiR && tc == taxiC)) {
+                    cars[i].dir = nd;
+                    cars[i].r = tr;
+                    cars[i].c = tc;
+                    moved = true;
+                    break;
+                }
+            }
+            if (!moved) cars[i].dir = (d + 1) % 4;
+        } else {
+            cars[i].r = nr;
+            cars[i].c = nc;
+        }
+    }
+}
+
+static bool isSafeStep(int r, int c) {
+    return isRoad(r, c) && !hasObstacle(r, c) && carAt(r, c) == -1 && paxAt(r, c) == -1;
+}
+
+static void stepAutoMode() {
+    if (!autoMode || screen != SCREEN_PLAY) return;
+
+    int tr = taxiR, tc = taxiC;
+    if (carrying) {
+        tr = carriedDestR;
+        tc = carriedDestC;
+    } else {
+        int best = -1, bestD = 999999;
+        for (int i = 0; i < MAX_PASS; i++) {
+            if (!pax[i].active) continue;
+            int d = std::abs(pax[i].r - taxiR) + std::abs(pax[i].c - taxiC);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best != -1) { tr = pax[best].r; tc = pax[best].c; }
+    }
+
+    if (!carrying && std::abs(tr - taxiR) + std::abs(tc - taxiC) <= 1) {
+        interactSpace();
+        return;
+    }
+    if (carrying && taxiR == tr && taxiC == tc) {
+        interactSpace();
+        return;
+    }
+
+    static const int drList[4] = {-1, 1, 0, 0};
+    static const int dcList[4] = {0, 0, -1, 1};
+    int bestDir = -1;
+    int bestScore = 999999;
+
+    for (int d = 0; d < 4; d++) {
+        int nr = taxiR + drList[d];
+        int nc = taxiC + dcList[d];
+        if (!isSafeStep(nr, nc)) continue;
+        int dist = std::abs(tr - nr) + std::abs(tc - nc);
+        int penalty = (nr == prevTaxiR && nc == prevTaxiC) ? 3 : 0;
+        if (dist + penalty < bestScore) {
+            bestScore = dist + penalty;
+            bestDir = d;
+        }
+    }
+
+    if (bestDir != -1) moveTaxi(drList[bestDir], dcList[bestDir]);
+}
+
+static void drawText(float x, float y, const char* s, void* font = GLUT_BITMAP_HELVETICA_18) {
+    glRasterPos2f(x, y);
+    for (int i = 0; s[i]; i++) glutBitmapCharacter(font, s[i]);
+}
+
+static void drawRect(float x1, float y1, float x2, float y2) {
+    glBegin(GL_QUADS);
+    glVertex2f(x1, y1); glVertex2f(x2, y1);
+    glVertex2f(x2, y2); glVertex2f(x1, y2);
+    glEnd();
+}
+
+static void drawRectOutline(float x1, float y1, float x2, float y2) {
+    glBegin(GL_LINE_LOOP);
+    glVertex2f(x1, y1); glVertex2f(x2, y1);
+    glVertex2f(x2, y2); glVertex2f(x1, y2);
+    glEnd();
+}
+
+static void drawCircle(float cx, float cy, float rad) {
+    glBegin(GL_POLYGON);
+    for (int i = 0; i < 18; i++) {
+        float a = (2.0f * 3.1415926f * i) / 18.0f;
+        glVertex2f(cx + std::cos(a) * rad, cy + std::sin(a) * rad);
+    }
+    glEnd();
+}
+
+static void setCarRGB(int colorId, float& cr, float& cg, float& cb) {
+    if (colorId == 0) { cr = 0.08f; cg = 0.78f; cb = 0.88f; }
+    else if (colorId == 1) { cr = 0.20f; cg = 0.42f; cb = 0.92f; }
+    else if (colorId == 2) { cr = 0.16f; cg = 0.72f; cb = 0.36f; }
+    else if (colorId == 3) { cr = 0.64f; cg = 0.28f; cb = 0.84f; }
+    else { cr = 0.92f; cg = 0.50f; cb = 0.16f; }
+}
+
+static void drawCarShape(int r, int c, int dir, float cr, float cg, float cb, bool isTaxi) {
+    float x = cellLeftX(c);
+    float y = cellBottomY(r);
+
+    // Shadow
+    glColor3f(0.62f, 0.64f, 0.68f);
+    drawRect(x + 7, y + 5, x + CELL_SZ - 5, y + CELL_SZ - 9);
+
+    // Wheels
+    glColor3f(0.10f, 0.10f, 0.12f);
+    if (dir == 0 || dir == 1) {
+        drawRect(x + 6, y + 10, x + 10, y + 18);
+        drawRect(x + CELL_SZ - 10, y + 10, x + CELL_SZ - 6, y + 18);
+        drawRect(x + 6, y + CELL_SZ - 18, x + 10, y + CELL_SZ - 10);
+        drawRect(x + CELL_SZ - 10, y + CELL_SZ - 18, x + CELL_SZ - 6, y + CELL_SZ - 10);
+    } else {
+        drawRect(x + 10, y + 6, x + 18, y + 10);
+        drawRect(x + 10, y + CELL_SZ - 10, x + 18, y + CELL_SZ - 6);
+        drawRect(x + CELL_SZ - 18, y + 6, x + CELL_SZ - 10, y + 10);
+        drawRect(x + CELL_SZ - 18, y + CELL_SZ - 10, x + CELL_SZ - 10, y + CELL_SZ - 6);
+    }
+
+    // Body
+    glColor3f(cr, cg, cb);
+    drawRect(x + 8, y + 8, x + CELL_SZ - 8, y + CELL_SZ - 8);
+
+    // Cabin / roof
+    glColor3f(0.20f, 0.25f, 0.32f);
+    drawRect(x + 13, y + 13, x + CELL_SZ - 13, y + CELL_SZ - 13);
+
+    // Taxi roof sign & headlights
+    if (isTaxi) {
+        glColor3f(1.0f, 1.0f, 1.0f);
+        drawRect(x + 16, y + 17, x + CELL_SZ - 16, y + CELL_SZ - 17);
+        glColor3f(1.0f, 0.96f, 0.75f);
+        if (dir == 0) { drawCircle(x + 12, y + CELL_SZ - 9, 2.5f); drawCircle(x + CELL_SZ - 12, y + CELL_SZ - 9, 2.5f); }
+        else if (dir == 1) { drawCircle(x + 12, y + 9, 2.5f); drawCircle(x + CELL_SZ - 12, y + 9, 2.5f); }
+        else if (dir == 2) { drawCircle(x + 9, y + 12, 2.5f); drawCircle(x + 9, y + CELL_SZ - 12, 2.5f); }
+        else { drawCircle(x + CELL_SZ - 9, y + 12, 2.5f); drawCircle(x + CELL_SZ - 9, y + CELL_SZ - 12, 2.5f); }
+    }
+}
+
+static void drawStickPerson(int r, int c) {
+    float x = cellLeftX(c) + CELL_SZ * 0.5f;
+    float y = cellBottomY(r) + CELL_SZ * 0.5f;
+    glColor3f(0.95f, 0.85f, 0.20f);
+    drawCircle(x, y, 13.0f);
+    glColor3f(0.08f, 0.08f, 0.10f);
+    drawCircle(x, y + 8.0f, 3.8f);
+    glLineWidth(2.0f);
+    glBegin(GL_LINES);
+    glVertex2f(x, y + 4.5f); glVertex2f(x, y - 5.0f);
+    glVertex2f(x - 6.0f, y + 1.0f); glVertex2f(x + 6.0f, y + 1.0f);
+    glVertex2f(x, y - 5.0f); glVertex2f(x - 5.0f, y - 12.0f);
+    glVertex2f(x, y - 5.0f); glVertex2f(x + 5.0f, y - 12.0f);
+    glEnd();
+    glLineWidth(1.0f);
+}
+
+static void drawObstacle(const Obstacle& o) {
+    float x = cellLeftX(o.c);
+    float y = cellBottomY(o.r);
+    if (o.kind == 0) {
+        glColor3f(0.42f, 0.24f, 0.12f);
+        drawRect(x + 17, y + 6, x + 23, y + 18);
+        glColor3f(0.14f, 0.58f, 0.22f);
+        drawCircle(x + 20, y + 23, 11.5f);
+    } else {
+        glColor3f(0.76f, 0.46f, 0.20f);
+        drawRect(x + 8, y + 8, x + CELL_SZ - 8, y + CELL_SZ - 8);
+        glColor3f(0.42f, 0.24f, 0.10f);
+        drawRectOutline(x + 8, y + 8, x + CELL_SZ - 8, y + CELL_SZ - 8);
+        glBegin(GL_LINES);
+        glVertex2f(x + 8, y + 8); glVertex2f(x + CELL_SZ - 8, y + CELL_SZ - 8);
+        glEnd();
+    }
+}
