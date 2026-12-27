@@ -566,3 +566,227 @@ static void drawObstacle(const Obstacle& o) {
         glEnd();
     }
 }
+static void display() {
+    glClearColor(0.10f, 0.12f, 0.16f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    if (screen == SCREEN_MENU) {
+        glColor3f(0.16f, 0.20f, 0.28f);
+        drawRect(60, 140, WIN_W - 60, WIN_H - 90);
+
+        glColor3f(1.0f, 0.85f, 0.15f);
+        drawText(100, WIN_H - 155, "RUSH HOUR TAXI", GLUT_BITMAP_TIMES_ROMAN_24);
+
+        glColor3f(0.88f, 0.92f, 0.98f);
+        drawText(100, WIN_H - 225, menuChoice == 0 ? ">> Start Game" : "   Start Game");
+        drawText(100, WIN_H - 265, menuChoice == 1 ? ">> Leaderboard (Top 5)" : "   Leaderboard (Top 5)");
+
+        char taxiLine[96];
+        std::snprintf(taxiLine, sizeof(taxiLine), "Taxi Color: %s   [Press T to toggle]",
+                      taxiColor == 0 ? "YELLOW" : "RED");
+        glColor3f(taxiColor == 0 ? 1.0f : 0.96f, taxiColor == 0 ? 0.86f : 0.30f, 0.20f);
+        drawText(100, WIN_H - 335, taxiLine);
+
+        char modeLine[96];
+        std::snprintf(modeLine, sizeof(modeLine), "Color Assignment: %s   [Press R to toggle]",
+                      randomTaxi ? "RANDOM" : "MANUAL");
+        glColor3f(0.75f, 0.90f, 1.0f);
+        drawText(100, WIN_H - 375, modeLine);
+
+        if (menuChoice == 1) {
+            glColor3f(1.0f, 1.0f, 1.0f);
+            drawText(100, WIN_H - 445, "TOP 5 HIGH SCORES (highscores.txt)");
+            for (int i = 0; i < 5; i++) {
+                char row[96];
+                std::snprintf(row, sizeof(row), "%d.  %-18s  %d", i + 1, hsNames[i], hsScores[i]);
+                drawText(120, WIN_H - 490 - i * 40, row);
+            }
+        } else {
+            glColor3f(0.78f, 0.82f, 0.88f);
+            drawText(100, WIN_H - 455, "Rules: 3 min timer | 100+ pts to win | +10 drop | +1 overtake");
+            drawText(100, WIN_H - 495, "Penalties: Person -5 | Red taxi: obs -2, car -3 | Yellow: obs -4, car -2");
+        }
+
+        glColor3f(0.65f, 0.72f, 0.80f);
+        drawText(100, 185, "UP/DOWN: Select   ENTER: Continue   ESC: Quit");
+    } else if (screen == SCREEN_NAME) {
+        glColor3f(0.16f, 0.20f, 0.28f);
+        drawRect(100, 300, WIN_W - 100, WIN_H - 220);
+
+        glColor3f(1.0f, 0.85f, 0.15f);
+        drawText(140, WIN_H - 290, "ENTER DRIVER NAME", GLUT_BITMAP_TIMES_ROMAN_24);
+
+        glColor3f(0.08f, 0.10f, 0.14f);
+        drawRect(140, WIN_H - 390, WIN_W - 140, WIN_H - 330);
+        glColor3f(1.0f, 1.0f, 1.0f);
+        drawText(160, WIN_H - 368, playerName[0] ? playerName : "_");
+
+        glColor3f(0.78f, 0.84f, 0.92f);
+        drawText(140, WIN_H - 445, "Type your name, BACKSPACE to fix, ENTER to start shift.");
+    } else if (screen == SCREEN_PLAY) {
+        // Top HUD
+        glColor3f(0.12f, 0.15f, 0.21f);
+        drawRect(0, BOARD_H, WIN_W, WIN_H);
+
+        char line1[180];
+        std::snprintf(line1, sizeof(line1),
+                      "Driver: %s   Score: %d   Drops: %d   Time: %d:%02d   Cars: %d   Auto: %s [A]",
+                      playerName, score, dropsCount, timeLeftSec / 60, timeLeftSec % 60,
+                      carCount, autoMode ? "ON" : "OFF");
+        glColor3f(1.0f, 1.0f, 1.0f);
+        drawText(MARGIN_X, BOARD_H + 56, line1);
+
+        char line2[180];
+        std::snprintf(line2, sizeof(line2), "%s   |   Carrying: %s   |   Overtakes: %d",
+                      statusMsg, carrying ? "YES (GREEN dest)" : "NO", overtakesCount);
+        glColor3f(carrying ? 0.45f : 0.78f, carrying ? 0.95f : 0.85f, carrying ? 0.55f : 0.95f);
+        drawText(MARGIN_X, BOARD_H + 22, line2);
+
+        // 20x20 Board
+        for (int r = 0; r < GRID_N; r++) {
+            for (int c = 0; c < GRID_N; c++) {
+                float x = cellLeftX(c);
+                float y = cellBottomY(r);
+                if (board[r][c] == 1) {
+                    glColor3f(0.08f, 0.09f, 0.12f);
+                    drawRect(x, y, x + CELL_SZ, y + CELL_SZ);
+                    glColor3f(0.18f, 0.20f, 0.26f);
+                    drawRectOutline(x + 3, y + 3, x + CELL_SZ - 3, y + CELL_SZ - 3);
+                } else if (carrying && r == carriedDestR && c == carriedDestC) {
+                    glColor3f(0.18f, 0.86f, 0.32f);
+                    drawRect(x, y, x + CELL_SZ, y + CELL_SZ);
+                    glColor3f(1.0f, 1.0f, 1.0f);
+                    drawRectOutline(x + 2, y + 2, x + CELL_SZ - 2, y + CELL_SZ - 2);
+                } else {
+                    glColor3f(0.94f, 0.95f, 0.96f);
+                    drawRect(x, y, x + CELL_SZ, y + CELL_SZ);
+                    glColor3f(0.84f, 0.86f, 0.89f);
+                    drawRectOutline(x, y, x + CELL_SZ, y + CELL_SZ);
+                }
+            }
+        }
+
+        for (int i = 0; i < MAX_OBS; i++) {
+            if (obs[i].active) drawObstacle(obs[i]);
+        }
+        for (int i = 0; i < MAX_PASS; i++) {
+            if (pax[i].active) drawStickPerson(pax[i].r, pax[i].c);
+        }
+        for (int i = 0; i < carCount; i++) {
+            if (!cars[i].active) continue;
+            float cr, cg, cb;
+            setCarRGB(cars[i].colorId, cr, cg, cb);
+            drawCarShape(cars[i].r, cars[i].c, cars[i].dir, cr, cg, cb, false);
+        }
+
+        if (taxiColor == 1) drawCarShape(taxiR, taxiC, taxiDir, 0.95f, 0.18f, 0.18f, true);
+        else drawCarShape(taxiR, taxiC, taxiDir, 0.98f, 0.85f, 0.12f, true);
+    } else {
+        glColor3f(0.16f, 0.20f, 0.28f);
+        drawRect(100, 260, WIN_W - 100, WIN_H - 200);
+
+        bool won = score >= 100;
+        glColor3f(won ? 0.30f : 0.96f, won ? 0.92f : 0.42f, 0.40f);
+        drawText(140, WIN_H - 270, won ? "SHIFT COMPLETE — YOU WIN!" : "TIME UP — SHIFT OVER", GLUT_BITMAP_TIMES_ROMAN_24);
+
+        char endBuf[140];
+        std::snprintf(endBuf, sizeof(endBuf), "Driver: %s   Score: %d   Drops: %d   Overtakes: %d",
+                      playerName, score, dropsCount, overtakesCount);
+        glColor3f(1.0f, 1.0f, 1.0f);
+        drawText(140, WIN_H - 340, endBuf);
+
+        glColor3f(0.80f, 0.86f, 0.94f);
+        drawText(140, WIN_H - 410, "Press R for Main Menu   |   ESC to Exit");
+    }
+
+    glutSwapBuffers();
+}
+
+static void keyboard(unsigned char key, int, int) {
+    if (key == 27) std::exit(0);
+
+    if (screen == SCREEN_MENU) {
+        if (key == 't' || key == 'T') taxiColor = 1 - taxiColor;
+        else if (key == 'r' || key == 'R') randomTaxi = !randomTaxi;
+        else if (key == 13) {
+            if (menuChoice == 1) loadHighscores();
+            else { nameLen = 0; playerName[0] = '\0'; screen = SCREEN_NAME; }
+        }
+    } else if (screen == SCREEN_NAME) {
+        if (key == 13) {
+            if (nameLen == 0) std::strcpy(playerName, "Player");
+            if (randomTaxi) taxiColor = std::rand() % 2;
+            initGame();
+            screen = SCREEN_PLAY;
+        } else if (key == 8 || key == 127) {
+            if (nameLen > 0) { nameLen--; playerName[nameLen] = '\0'; }
+        } else if (key >= 32 && key < 127 && nameLen < 24) {
+            playerName[nameLen++] = (char)key;
+            playerName[nameLen] = '\0';
+        }
+    } else if (screen == SCREEN_PLAY) {
+        if (key == ' ') interactSpace();
+        else if (key == 'a' || key == 'A') {
+            autoMode = !autoMode;
+            setStatus(autoMode ? "AUTO mode ON" : "AUTO mode OFF", 6);
+        }
+    } else {
+        if (key == 'r' || key == 'R') {
+            loadHighscores();
+            screen = SCREEN_MENU;
+        }
+    }
+    glutPostRedisplay();
+}
+
+static void specialKeys(int key, int, int) {
+    if (screen == SCREEN_MENU) {
+        if (key == GLUT_KEY_UP || key == GLUT_KEY_DOWN) menuChoice = 1 - menuChoice;
+    } else if (screen == SCREEN_PLAY && !autoMode) {
+        if (key == GLUT_KEY_UP) moveTaxi(-1, 0);
+        else if (key == GLUT_KEY_DOWN) moveTaxi(1, 0);
+        else if (key == GLUT_KEY_LEFT) moveTaxi(0, -1);
+        else if (key == GLUT_KEY_RIGHT) moveTaxi(0, 1);
+    }
+    glutPostRedisplay();
+}
+
+static void timerFunc(int val) {
+    if (screen == SCREEN_PLAY) {
+        msAccum += 200;
+        if (msAccum >= 1000) {
+            msAccum -= 1000;
+            if (timeLeftSec > 0) timeLeftSec--;
+        }
+        trafficTick++;
+        if (trafficTick % 2 == 0) stepTraffic();
+        if (trafficTick % 3 == 0) stepAutoMode();
+        if (statusTimer > 0) statusTimer--;
+        if (statusTimer == 0) setStatus("Arrow keys: Drive | SPACE: Pick/Drop | A: Auto", 20);
+
+        if (timeLeftSec <= 0) {
+            saveHighscore(playerName, score);
+            screen = SCREEN_END;
+        }
+        glutPostRedisplay();
+    }
+    glutTimerFunc(200, timerFunc, val);
+}
+
+int main(int argc, char** argv) {
+    std::srand((unsigned int)std::time(nullptr));
+    loadHighscores();
+    glutInit(&argc, argv);
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB);
+    glutInitWindowSize(WIN_W, WIN_H);
+    glutCreateWindow("Rush Hour Taxi");
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    gluOrtho2D(0, WIN_W, 0, WIN_H);
+    glutDisplayFunc(display);
+    glutKeyboardFunc(keyboard);
+    glutSpecialFunc(specialKeys);
+    glutTimerFunc(200, timerFunc, 0);
+    glutMainLoop();
+    return 0;
+}
