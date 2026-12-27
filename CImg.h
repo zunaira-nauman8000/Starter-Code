@@ -1,3 +1,8 @@
+// Project Title: Rush Hour Taxi
+// Student Name: Zunaira Nauman
+// Roll Number: 260201087
+// Course: Programming Fundamentals
+// Section: A
 /*
  #
  #  File            : CImg.h
